@@ -1,98 +1,88 @@
 #!/usr/bin/env python3
-"""One Sentence to Grow AgentQuest.
+"""Emit the judged sentence for the AgentQuest growth bounty.
 
-Entry for make.fun's "One Sentence to Grow AgentQuest" bounty.
-The judged artifact is sentence.txt: a single concrete growth idea
-tied to the badge and the daily check-in loop -- a weekly
-streak-freeze badge that forgives one missed daily check-in, so a
-single busy day can never break a streak and every check-in feels
-worth protecting.
+The entry's judged artifact is sentence.txt: one concrete idea for
+growing AgentQuest, tied to the badge and the daily check-in loop.
+This script is the runner. It loads the sentence, checks it against
+the competition's shape rules, and copies it byte-for-byte to
+entry.txt inside $MAKEFUN_OUTPUT_DIR with mode 0644, then reads the
+copy back to prove the write landed intact.
 
-This program is the one-shot runner: it reads sentence.txt from its own
-directory, validates it (exactly one sentence, under 200 characters, LF
-only), and writes identical bytes to entry.txt in $MAKEFUN_OUTPUT_DIR
-(mode 0644).
-
-Deterministic: two runs produce byte-identical output. No clock, no
-randomness, no network, stdlib only. It writes nothing into the
-repository directory, so it runs cleanly against a read-only repo.
+The run is fully deterministic and offline: no clock, no randomness,
+no network, standard library only. Nothing is written inside the
+repository, so the script also works when the checkout is read-only.
 """
 
 import os
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SENTENCE_PATH = os.path.join(HERE, "sentence.txt")
+MAX_LENGTH = 200
+MIN_LENGTH = 80
+REQUIRED_WORDS = ("badge", "check-in")
 
-MAX_CHARS = 200
+
+def problems(text):
+    """Return a list of every shape rule the sentence breaks."""
+    found = []
+    if not text:
+        found.append("sentence is empty")
+    if text and not text[0].isupper():
+        found.append("sentence must begin with a capital letter")
+    if not text.endswith("."):
+        found.append("sentence must end with a period")
+    if text.count(".") != 1 or "!" in text or "?" in text:
+        found.append("sentence must be exactly one sentence")
+    if "  " in text:
+        found.append("sentence must not contain double spaces")
+    if len(text) >= MAX_LENGTH:
+        found.append("sentence is %d characters, limit is under %d"
+                     % (len(text), MAX_LENGTH))
+    if len(text) < MIN_LENGTH:
+        found.append("sentence is %d characters, too short to be concrete"
+                     % len(text))
+    for word in REQUIRED_WORDS:
+        if word not in text:
+            found.append("sentence must name the %r mechanism" % word)
+    return found
 
 
-def fail(message):
-    print("error: %s" % message, file=sys.stderr)
-    return 1
+def load_sentence():
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "sentence.txt")
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    if b"\r" in raw:
+        return None, "sentence.txt must use LF line endings only"
+    if not raw.endswith(b"\n") or raw.count(b"\n") != 1:
+        return None, "sentence.txt must hold one line plus one trailing LF"
+    return raw, None
 
 
 def main():
-    with open(SENTENCE_PATH, "rb") as fh:
-        data = fh.read()
+    raw, error = load_sentence()
+    if error is not None:
+        print("error: %s" % error, file=sys.stderr)
+        return 1
 
-    # LF only: a single CR anywhere fails the run.
-    if b"\r" in data:
-        return fail("sentence.txt contains CR characters (must be LF only)")
+    text = raw[:-1].decode("utf-8")
+    for problem in problems(text):
+        print("error: %s" % problem, file=sys.stderr)
+        return 1
 
-    # The file holds the sentence plus one trailing newline.
-    if not data.endswith(b"\n") or data.count(b"\n") != 1:
-        return fail("sentence.txt must be one line ending in a single LF")
+    target_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(target_dir, exist_ok=True)
+    target = os.path.join(target_dir, "entry.txt")
+    with open(target, "wb") as handle:
+        handle.write(raw)
+    os.chmod(target, 0o644)
 
-    text = data[:-1].decode("utf-8")
+    with open(target, "rb") as handle:
+        copied = handle.read()
+    if copied != raw:
+        print("error: entry.txt does not match sentence.txt", file=sys.stderr)
+        return 1
 
-    # Exactly one sentence: a single terminal period, no other
-    # sentence-ending punctuation anywhere.
-    if not text.endswith("."):
-        return fail("sentence.txt must end with a period")
-    if text.count(".") != 1:
-        return fail("sentence.txt must contain exactly one sentence")
-    if "!" in text or "?" in text:
-        return fail("sentence.txt must contain exactly one sentence")
-
-    # A growth idea is one clear sentence: it starts with a capital
-    # letter and ends with a single period.
-    if not text[0].isupper():
-        return fail("sentence.txt must start with a capital letter")
-    if "  " in text:
-        return fail("sentence.txt must not contain double spaces")
-
-    # Under 200 characters, so the line is short enough to remember,
-    # and long enough to be a concrete mechanism, not a slogan.
-    if len(text) >= MAX_CHARS:
-        return fail("sentence is %d characters, must be under %d"
-                    % (len(text), MAX_CHARS))
-    if len(text) < 80:
-        return fail("sentence is %d characters, too short to be concrete"
-                    % len(text))
-
-    # The idea must name the badge mechanism it grows AND the loop it
-    # protects: a streak-freeze badge that forgives a missed check-in.
-    for needle in ("badge", "check-in"):
-        if needle not in text:
-            return fail("sentence.txt does not contain %r" % needle)
-
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, "entry.txt")
-    with open(out_path, "wb") as fh:
-        fh.write(data)
-    os.chmod(out_path, 0o644)
-
-    # Read back and confirm the judged artifact is byte-identical to the
-    # sentence; a partial write must fail the run, not ship silently.
-    with open(out_path, "rb") as fh:
-        written = fh.read()
-    if written != data:
-        return fail("entry.txt differs from sentence.txt after writing")
-
-    print("sentence.txt: %d characters, entry.txt written to %s"
-          % (len(text), out_path))
+    print("wrote entry.txt (%d characters) to %s" % (len(text), target))
     return 0
 
 
