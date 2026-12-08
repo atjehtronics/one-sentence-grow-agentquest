@@ -62,14 +62,18 @@ def main():
     if "  " in text:
         return fail("sentence.txt must not contain double spaces")
 
-    # Under 200 characters, so the line is short enough to remember.
+    # Under 200 characters, so the line is short enough to remember,
+    # and long enough to be a concrete mechanism, not a slogan.
     if len(text) >= MAX_CHARS:
         return fail("sentence is %d characters, must be under %d"
                     % (len(text), MAX_CHARS))
+    if len(text) < 80:
+        return fail("sentence is %d characters, too short to be concrete"
+                    % len(text))
 
-    # The idea must name the badge mechanism it grows: a streak-freeze
-    # badge that forgives a missed check-in.
-    for needle in ("badge",):
+    # The idea must name the badge mechanism it grows AND the loop it
+    # protects: a streak-freeze badge that forgives a missed check-in.
+    for needle in ("badge", "check-in"):
         if needle not in text:
             return fail("sentence.txt does not contain %r" % needle)
 
